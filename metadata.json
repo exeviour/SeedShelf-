@@ -1,0 +1,6 @@
+{
+  "name": "SeedShelf",
+  "description": "A torrent metadata index and direct file sharing workspace with magnet links, tracker scraping, private links, expiry controls, and moderation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
