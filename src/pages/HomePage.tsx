@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowUp, Check, Download, Magnet, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Download, Magnet, RefreshCw, Search } from 'lucide-react';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { apiRequest, downloadWithAuth } from '../lib/api';
 import { copyToClipboard, formatBytes, formatExpiry, timeAgo } from '../lib/format';
@@ -20,14 +20,34 @@ interface HomePageProps {
   onNavigate: (path: string) => void;
 }
 
+function readInitialFilters() {
+  const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+  const q = params.get('q') || '';
+  const cat = params.get('cat') || '';
+  const src = params.get('src');
+  const t = params.get('type');
+  const s = params.get('sort');
+  const p = Number.parseInt(params.get('page') || '1', 10);
+  return {
+    q,
+    cat,
+    src: src === 'web' || src === 'local' ? (src as 'web' | 'local') : ('all' as const),
+    type: t === 'files' || t === 'torrents' ? (t as 'files' | 'torrents') : ('all' as const),
+    sort: s === 'seeds' ? ('seeds' as const) : ('new' as const),
+    page: Number.isFinite(p) && p >= 1 ? p : 1,
+  };
+}
+
 export function HomePage({ config, user, onNavigate }: HomePageProps) {
-  const [queryInput, setQueryInput] = useState('');
-  const [submittedQuery, setSubmittedQuery] = useState('');
-  const [category, setCategory] = useState('');
-  const [source, setSource] = useState<'all' | 'web' | 'local'>('all');
-  const [shareType, setShareType] = useState<'all' | 'files' | 'torrents'>('all');
-  const [sort, setSort] = useState<'new' | 'seeds'>('new');
-  const [page, setPage] = useState(1);
+  const [initial] = useState(readInitialFilters);
+  const [queryInput, setQueryInput] = useState(initial.q);
+  const [submittedQuery, setSubmittedQuery] = useState(initial.q);
+  const [category, setCategory] = useState(initial.cat);
+  const [source, setSource] = useState<'all' | 'web' | 'local'>(initial.src);
+  const [shareType, setShareType] = useState<'all' | 'files' | 'torrents'>(initial.type);
+  const [sort, setSort] = useState<'new' | 'seeds'>(initial.sort);
+  const [page, setPage] = useState(initial.page);
+  const [refreshNonce, setRefreshNonce] = useState(0);
 
   const [localData, setLocalData] = useState<ItemsResponse | null>(null);
   const [webData, setWebData] = useState<WebSearchResponse | null>(null);
@@ -36,21 +56,19 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
   const [magnetStatus, setMagnetStatus] = useState<Record<string, 'loading' | 'copied' | 'error'>>({});
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const q = params.get('q') || '';
-    const cat = params.get('cat') || '';
-    const src = params.get('src');
-    const t = params.get('type');
-    const s = params.get('sort');
-    const p = Number.parseInt(params.get('page') || '1', 10);
-    setQueryInput(q);
-    setSubmittedQuery(q);
-    setCategory(cat);
-    if (src === 'web' || src === 'local') setSource(src);
-    if (t === 'files' || t === 'torrents') setShareType(t);
-    if (s === 'seeds') setSort('seeds');
-    if (Number.isFinite(p) && p >= 1) setPage(p);
-  }, []);
+    const nextParams = new URLSearchParams();
+    if (submittedQuery) nextParams.set('q', submittedQuery);
+    if (category) nextParams.set('cat', category);
+    if (source !== 'all') nextParams.set('src', source);
+    if (shareType !== 'all') nextParams.set('type', shareType);
+    if (sort !== 'new') nextParams.set('sort', sort);
+    if (page > 1) nextParams.set('page', String(page));
+    const qs = nextParams.toString();
+    const targetUrl = qs ? `/?${qs}` : '/';
+    if (window.location.pathname === '/' && window.location.pathname + window.location.search !== targetUrl) {
+      window.history.replaceState({}, '', targetUrl);
+    }
+  }, [submittedQuery, category, source, shareType, sort, page]);
 
   useEffect(() => {
     let active = true;
@@ -115,7 +133,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
     return () => {
       active = false;
     };
-  }, [submittedQuery, category, source, shareType, sort, page, user?.id]);
+  }, [submittedQuery, category, source, shareType, sort, page, user?.id, refreshNonce]);
 
   const handleSearch = (e: FormEvent) => {
     e.preventDefault();
@@ -137,7 +155,11 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
       ).catch(() => getArchiveMagnetDirect(identifier));
       await copyToClipboard(res.magnet);
       setMagnetStatus((prev) => ({ ...prev, [identifier]: 'copied' }));
-      window.location.href = res.magnet;
+      const link = document.createElement('a');
+      link.href = res.magnet;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
       setTimeout(() => {
         setMagnetStatus((prev) => {
           const copy = { ...prev };
@@ -483,6 +505,17 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
             >
               Search
             </button>
+            <button
+              type="button"
+              onClick={() => setRefreshNonce((n) => n + 1)}
+              disabled={loading}
+              aria-label="Refresh search results"
+              title="Refresh results without reloading app"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-neutral-700 dark:text-neutral-200 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
           </div>
         </form>
 
@@ -562,7 +595,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
       )}
 
       {/* Results Area */}
-      {loading ? (
+      {loading && !hasAnyResults ? (
         <div className="space-y-2.5" aria-busy="true" aria-label="Loading search results">
           {[0, 1, 2, 3, 4].map((idx) => (
             <div
@@ -572,7 +605,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
           ))}
         </div>
       ) : hasAnyResults ? (
-        <div className="space-y-8">
+        <div className={`space-y-8 transition-opacity ${loading ? 'opacity-65' : 'opacity-100'}`}>
           {/* Local Shelf Results */}
           {localItems.length > 0 && (
             <section className="space-y-3">
@@ -661,10 +694,21 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
             </button>
             <button
               type="button"
-              onClick={() => onNavigate(user ? '/upload' : '/login')}
+              onClick={() => {
+                if (config?.accountsAvailable === false) {
+                  setSource('web');
+                  setPage(1);
+                } else {
+                  onNavigate(user ? '/upload' : '/login');
+                }
+              }}
               className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
             >
-              {user ? 'Share a file' : 'Sign in to share'}
+              {config?.accountsAvailable === false
+                ? 'Browse Web Index'
+                : user
+                  ? 'Share a file'
+                  : 'Sign in to share'}
             </button>
           </div>
         </div>

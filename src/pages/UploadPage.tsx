@@ -35,27 +35,44 @@ export function UploadPage({ config, user, onNavigate }: UploadPageProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   if (!user) {
+    const accountsDisabled = config?.accountsAvailable === false;
     return (
       <div className="max-w-lg mx-auto p-6 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl space-y-4">
-        <h1 className="text-xl font-bold text-neutral-950 dark:text-white">Sign in required</h1>
+        <h1 className="text-xl font-bold text-neutral-950 dark:text-white">
+          {accountsDisabled ? 'Local uploads require a server database' : 'Sign in required'}
+        </h1>
         <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          Please sign in or create an account before sharing torrents or direct files.
+          {accountsDisabled
+            ? 'Direct file hosting and torrent uploads require the Node server or a connected database. You can still search Web Index and download open-access torrents anytime.'
+            : 'Please sign in or create an account before sharing torrents or direct files.'}
         </p>
         <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={() => onNavigate('/login')}
-            className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('/register')}
-            className="px-4 py-2 text-sm font-semibold text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700 rounded-lg cursor-pointer"
-          >
-            Create account
-          </button>
+          {accountsDisabled ? (
+            <button
+              type="button"
+              onClick={() => onNavigate('/')}
+              className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+            >
+              Browse Web Index
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('/login')}
+                className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/register')}
+                className="px-4 py-2 text-sm font-semibold text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700 rounded-lg cursor-pointer"
+              >
+                Create account
+              </button>
+            </>
+          )}
         </div>
       </div>
     );

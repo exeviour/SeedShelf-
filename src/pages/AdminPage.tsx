@@ -36,18 +36,21 @@ export function AdminPage({ config, user, onUserUpdate, onConfigRefresh, onNavig
   }, [user?.id, user?.isAdmin]);
 
   if (!user) {
+    const accountsDisabled = config?.accountsAvailable === false;
     return (
       <div className="max-w-lg mx-auto p-6 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl space-y-4">
         <h1 className="text-xl font-bold text-neutral-950 dark:text-white">Moderation</h1>
         <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          Sign in to access the moderation console or claim first-run moderator access.
+          {accountsDisabled
+            ? 'Moderation tools apply to locally hosted uploads and require the Node server or a connected database. Web Index browsing does not require moderation.'
+            : 'Sign in to access the moderation console or claim first-run moderator access.'}
         </p>
         <button
           type="button"
-          onClick={() => onNavigate('/login')}
-          className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 rounded-lg cursor-pointer"
+          onClick={() => onNavigate(accountsDisabled ? '/' : '/login')}
+          className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
         >
-          Sign in
+          {accountsDisabled ? 'Browse Web Index' : 'Sign in'}
         </button>
       </div>
     );

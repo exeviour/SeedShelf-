@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
@@ -271,6 +272,7 @@ app.get('/api/config', (_req, res) => {
     expiryChoices: EXPIRY_CHOICES,
     hasAdmin: hasAnyAdmin(),
     envAdminPasscodeSet: Boolean((process.env.ADMIN_PASSCODE || '').trim()),
+    accountsAvailable: true,
   });
 });
 
@@ -1327,6 +1329,7 @@ app.post('/api/admin/backup', requireAdmin, (_req: AuthedRequest, res: Response)
 async function startServer() {
   startBackgroundTasks();
   const port = Number.parseInt(process.env.PORT || '3000', 10) || 3000;
+  const server = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -1334,10 +1337,39 @@ async function startServer() {
       server: {
         middlewareMode: true,
         allowedHosts: true,
+        hmr: false,
       },
       appType: 'spa',
     });
     app.use(vite.middlewares);
+
+    // Keep HMR disabled without triggering browser WebSocket errors from @vite/client
+    server.on('upgrade', (req, socket) => {
+      const proto = String(req.headers['sec-websocket-protocol'] || '');
+      const key = req.headers['sec-websocket-key'];
+      if (!key || !proto.includes('vite-hmr')) {
+        socket.destroy();
+        return;
+      }
+      const accept = crypto
+        .createHash('sha1')
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64');
+      socket.on('error', () => {});
+      socket.write(
+        [
+          'HTTP/1.1 101 Switching Protocols',
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Accept: ${accept}`,
+          'Sec-WebSocket-Protocol: vite-hmr',
+          '',
+          '',
+        ].join('\r\n')
+      );
+      const payload = Buffer.from('{"type":"connected"}');
+      socket.write(Buffer.concat([Buffer.from([0x81, payload.length]), payload]));
+    });
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
@@ -1346,7 +1378,7 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  server.listen(port, '0.0.0.0', () => {
     console.log(`SeedShelf running on http://0.0.0.0:${port}`);
   });
 }

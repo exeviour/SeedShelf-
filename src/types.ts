@@ -22,6 +22,7 @@ export interface SiteConfig {
   expiryChoices: ExpiryChoice[];
   hasAdmin: boolean;
   envAdminPasscodeSet: boolean;
+  accountsAvailable?: boolean;
 }
 
 export interface TorrentSummary {

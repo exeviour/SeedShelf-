@@ -32,6 +32,7 @@ export default function handler(_req: IncomingMessage, res: ServerResponse) {
       ],
       hasAdmin: false,
       envAdminPasscodeSet: false,
+      accountsAvailable: false,
     })
   );
 }

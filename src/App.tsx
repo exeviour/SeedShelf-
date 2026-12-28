@@ -25,11 +25,54 @@ function getInitialDark(): boolean {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
 }
 
+const DEFAULT_CONFIG: SiteConfig = {
+  maxDirectFileMb: 100,
+  maxTorrentUploadMb: 5,
+  defaultExpiryDays: 30,
+  requireApproval: true,
+  hideAfterReports: 3,
+  contactEmail: '',
+  legalJurisdiction: '',
+  categories: [
+    'Software',
+    'Linux/OS',
+    'Documents/Books (public domain)',
+    'Audio (CC)',
+    'Video (CC)',
+    'Images',
+    'Games (open source)',
+    'Archives/Datasets',
+    'Other',
+  ],
+  expiryChoices: [
+    { value: 0, label: 'Never' },
+    { value: 1, label: '1 day' },
+    { value: 7, label: '7 days' },
+    { value: 30, label: '30 days' },
+    { value: 90, label: '90 days' },
+  ],
+  hasAdmin: false,
+  envAdminPasscodeSet: false,
+  accountsAvailable: false,
+};
+
+function getInitialConfig(): SiteConfig {
+  try {
+    const cached = localStorage.getItem('seedshelf_config');
+    if (cached) {
+      return { ...DEFAULT_CONFIG, ...(JSON.parse(cached) as Partial<SiteConfig>) };
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_CONFIG;
+}
+
 export default function App() {
   const [locationKey, setLocationKey] = useState(() => window.location.pathname + window.location.search);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [config, setConfig] = useState<SiteConfig | null>(null);
+  const [config, setConfig] = useState<SiteConfig>(getInitialConfig);
   const [dark, setDark] = useState<boolean>(getInitialDark);
 
   useEffect(() => {
@@ -45,39 +88,16 @@ export default function App() {
 
   const loadConfig = useCallback(() => {
     apiRequest<SiteConfig>('/api/config')
-      .then(setConfig)
+      .then((next) => {
+        setConfig(next);
+        try {
+          localStorage.setItem('seedshelf_config', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      })
       .catch(() => {
-        setConfig((prev) =>
-          prev || {
-            maxDirectFileMb: 100,
-            maxTorrentUploadMb: 5,
-            defaultExpiryDays: 30,
-            requireApproval: true,
-            hideAfterReports: 3,
-            contactEmail: '',
-            legalJurisdiction: '',
-            categories: [
-              'Software',
-              'Linux/OS',
-              'Documents/Books (public domain)',
-              'Audio (CC)',
-              'Video (CC)',
-              'Images',
-              'Games (open source)',
-              'Archives/Datasets',
-              'Other',
-            ],
-            expiryChoices: [
-              { value: 0, label: 'Never' },
-              { value: 1, label: '1 day' },
-              { value: 7, label: '7 days' },
-              { value: 30, label: '30 days' },
-              { value: 90, label: '90 days' },
-            ],
-            hasAdmin: false,
-            envAdminPasscodeSet: false,
-          }
-        );
+        setConfig((prev) => prev || DEFAULT_CONFIG);
       });
   }, []);
 
@@ -133,16 +153,16 @@ export default function App() {
 
   const renderView = () => {
     if (pathname === '/') {
-      return <HomePage key={locationKey} config={config} user={user} onNavigate={navigate} />;
+      return <HomePage config={config} user={user} onNavigate={navigate} />;
     }
     if (pathname === '/upload' || pathname === '/share') {
       return <UploadPage config={config} user={user} onNavigate={navigate} />;
     }
     if (pathname === '/login') {
-      return <AuthPage mode="login" onAuthSuccess={setUser} onNavigate={navigate} />;
+      return <AuthPage mode="login" config={config} onAuthSuccess={setUser} onNavigate={navigate} />;
     }
     if (pathname === '/register') {
-      return <AuthPage mode="register" onAuthSuccess={setUser} onNavigate={navigate} />;
+      return <AuthPage mode="register" config={config} onAuthSuccess={setUser} onNavigate={navigate} />;
     }
     if (pathname === '/mine') {
       return <MinePage user={user} onNavigate={navigate} />;
@@ -214,11 +234,19 @@ export default function App() {
     );
   };
 
+  const needsAuthGate =
+    pathname === '/mine' ||
+    pathname === '/history' ||
+    pathname === '/account' ||
+    pathname === '/upload' ||
+    pathname === '/share' ||
+    pathname === '/admin';
+
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f8f6] dark:bg-[#0b1210] text-neutral-900 dark:text-neutral-100">
       <TopBar currentPath={pathname} user={user} onNavigate={navigate} />
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-8">
-        {authReady ? (
+        {!needsAuthGate || authReady ? (
           renderView()
         ) : (
           <div className="h-40 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl animate-pulse" />
