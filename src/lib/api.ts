@@ -33,12 +33,20 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     credentials: 'same-origin',
   });
 
+  const ctype = res.headers.get('Content-Type') || '';
   const text = await res.text();
   let data: Record<string, unknown> = {};
+
   if (text) {
+    if (ctype.includes('text/html') || text.trimStart().startsWith('<!')) {
+      throw new ApiError(`Unexpected HTML response (${res.status})`, res.status || 502);
+    }
     try {
       data = JSON.parse(text) as Record<string, unknown>;
     } catch {
+      if (res.ok) {
+        throw new ApiError('Invalid JSON response from server', 502);
+      }
       data = {};
     }
   }

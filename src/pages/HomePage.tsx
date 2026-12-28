@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Check, Download, Magnet, Search } from 'lucide-reac
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { apiRequest, downloadWithAuth } from '../lib/api';
 import { copyToClipboard, formatBytes, formatExpiry, timeAgo } from '../lib/format';
-import { searchArchiveDirect } from '../lib/webFallback';
+import { getArchiveMagnetDirect, searchArchiveDirect } from '../lib/webFallback';
 import type {
   ItemsResponse,
   SearchItem,
@@ -78,8 +78,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
           .then((res) => {
             if (active) setLocalData(res);
           })
-          .catch((err) => {
-            if (active && source === 'local') throw err;
+          .catch(() => {
             if (active) setLocalData(null);
           })
       );
@@ -135,7 +134,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
     try {
       const res = await apiRequest<{ magnet: string; infohash: string }>(
         `/api/web-search/${encodeURIComponent(identifier)}/magnet`
-      );
+      ).catch(() => getArchiveMagnetDirect(identifier));
       await copyToClipboard(res.magnet);
       setMagnetStatus((prev) => ({ ...prev, [identifier]: 'copied' }));
       window.location.href = res.magnet;

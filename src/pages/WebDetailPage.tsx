@@ -94,7 +94,13 @@ export function WebDetailPage({ identifier, onNavigate }: WebDetailPageProps) {
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => void downloadWithAuth(item.torrentDownloadUrl, `${item.identifier}.torrent`)}
+            onClick={() =>
+              void downloadWithAuth(
+                item.torrentDownloadUrl,
+                `${item.identifier}.torrent`,
+                `https://archive.org/download/${encodeURIComponent(item.identifier)}/${encodeURIComponent(item.identifier)}_archive.torrent`
+              )
+            }
             className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg transition-colors cursor-pointer"
           >
             <Download className="w-4 h-4" />

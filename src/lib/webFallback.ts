@@ -3,6 +3,22 @@ import type { WebItemDetail, WebSearchItem, WebSearchResponse } from '../types';
 const ARCHIVE_HOST = 'https://archive.org';
 const IDENTIFIER_RE = /^[A-Za-z0-9._-]{1,120}$/;
 
+const DEFAULT_ARCHIVE_TRACKERS = [
+  'https://bt1.archive.org:6969/announce',
+  'https://bt2.archive.org:6969/announce',
+  'udp://tracker.opentrackr.org:1337/announce',
+];
+
+function buildMagnetLink(infohash: string, title: string, trackers: string[] = DEFAULT_ARCHIVE_TRACKERS): string {
+  const params = new URLSearchParams();
+  params.set('xt', `urn:btih:${infohash}`);
+  if (title) params.set('dn', title);
+  for (const tr of trackers) {
+    params.append('tr', tr);
+  }
+  return `magnet:?${params.toString().replace(/xt=urn%3Abtih%3A/i, 'xt=urn:btih:')}`;
+}
+
 function mapCategoryToMediatype(cat: string): string | null {
   switch (cat) {
     case 'Software':
@@ -136,6 +152,11 @@ export async function getArchiveDetailDirect(identifier: string): Promise<WebIte
   const publicdate = typeof meta.publicdate === 'string' ? meta.publicdate : '';
 
   const rawFiles = Array.isArray(metaJson.files) ? metaJson.files : [];
+  const torrentEntry = rawFiles.find((f) => typeof f.btih === 'string' && f.btih.length >= 32);
+  const infohash = torrentEntry && typeof torrentEntry.btih === 'string' ? torrentEntry.btih.toLowerCase() : null;
+  const trackers = infohash ? DEFAULT_ARCHIVE_TRACKERS : [];
+  const magnet = infohash ? buildMagnetLink(infohash, title, trackers) : null;
+
   let totalSize = Number(metaJson.item_size || 0);
   const directFiles = rawFiles
     .filter((f) => {
@@ -165,9 +186,9 @@ export async function getArchiveDetailDirect(identifier: string): Promise<WebIte
     downloads: Number(meta.downloads || 0),
     publicdate,
     description,
-    infohash: null,
-    magnet: null,
-    trackers: [],
+    infohash,
+    magnet,
+    trackers,
     torrentFiles: [],
     directFiles,
     seeders: null,
@@ -175,4 +196,12 @@ export async function getArchiveDetailDirect(identifier: string): Promise<WebIte
     sourceUrl: `${ARCHIVE_HOST}/details/${encodeURIComponent(identifier)}`,
     torrentDownloadUrl: `${ARCHIVE_HOST}/download/${encodeURIComponent(identifier)}/${encodeURIComponent(identifier)}_archive.torrent`,
   };
+}
+
+export async function getArchiveMagnetDirect(identifier: string): Promise<{ magnet: string; infohash: string }> {
+  const detail = await getArchiveDetailDirect(identifier);
+  if (!detail.magnet || !detail.infohash) {
+    throw new Error('Magnet link unavailable for this archive');
+  }
+  return { magnet: detail.magnet, infohash: detail.infohash };
 }
