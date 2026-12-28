@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Footer } from './components/Footer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TopBar } from './components/TopBar';
@@ -77,6 +77,10 @@ export default function App() {
   const [config, setConfig] = useState<SiteConfig>(getInitialConfig);
   const [dark, setDark] = useState<boolean>(getInitialDark);
 
+  const pathname = locationKey.split('?')[0] || '/';
+  const homeScrollYRef = useRef(0);
+  const prevPathnameRef = useRef(pathname);
+
   useEffect(() => {
     const root = document.documentElement;
     if (dark) root.classList.add('dark');
@@ -144,8 +148,21 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
+  useEffect(() => {
+    if (pathname === '/' && prevPathnameRef.current !== '/') {
+      const targetY = homeScrollYRef.current || getCachedSearchState()?.scrollY || 0;
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: targetY, behavior: 'auto' });
+      });
+    } else if (pathname !== '/' && prevPathnameRef.current !== pathname) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    prevPathnameRef.current = pathname;
+  }, [pathname]);
+
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname === '/' && !nextPath.startsWith('/?')) {
+      homeScrollYRef.current = window.scrollY;
       updateCachedScrollY(window.scrollY);
     }
     let resolved = nextPath;
@@ -156,15 +173,10 @@ export default function App() {
       }
     }
     if (resolved !== window.location.pathname + window.location.search) {
-      window.history.pushState({}, '', resolved);
+      window.history.pushState({ inApp: true }, '', resolved);
       setLocationKey(resolved);
-      if (resolved.split('?')[0] !== '/') {
-        window.scrollTo({ top: 0 });
-      }
     }
   }, []);
-
-  const pathname = locationKey.split('?')[0] || '/';
 
   // Update page title cleanly
   useEffect(() => {
@@ -185,10 +197,8 @@ export default function App() {
     document.title = titles[pathname] || 'SeedShelf';
   }, [pathname]);
 
-  const renderView = () => {
-    if (pathname === '/') {
-      return <HomePage config={config} user={user} onNavigate={navigate} />;
-    }
+  const renderSecondaryView = () => {
+    if (pathname === '/') return null;
     if (pathname === '/upload' || pathname === '/share') {
       return <UploadPage config={config} user={user} onNavigate={navigate} />;
     }
@@ -280,11 +290,21 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#f4f8f6] dark:bg-[#0b1210] text-neutral-900 dark:text-neutral-100">
       <TopBar currentPath={pathname} user={user} onNavigate={navigate} />
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-8">
-        {!needsAuthGate || authReady ? (
-          renderView()
-        ) : (
-          <div className="h-40 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl animate-pulse" />
-        )}
+        <div className={pathname === '/' ? 'block' : 'hidden'}>
+          <HomePage
+            config={config}
+            user={user}
+            locationKey={locationKey}
+            isVisible={pathname === '/'}
+            onNavigate={navigate}
+          />
+        </div>
+        {pathname !== '/' &&
+          (!needsAuthGate || authReady ? (
+            renderSecondaryView()
+          ) : (
+            <div className="h-40 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl animate-pulse" />
+          ))}
       </main>
       <Footer dark={dark} onToggleTheme={() => setDark((d) => !d)} onNavigate={navigate} />
       <OfflineIndicator />

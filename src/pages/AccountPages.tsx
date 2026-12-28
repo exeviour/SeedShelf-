@@ -418,8 +418,8 @@ export function HistoryPage({ user, onNavigate }: HistoryPageProps) {
               {fbSearches.map((s) => {
                 const params = new URLSearchParams();
                 params.set('q', s.term);
-                if (s.source && s.source !== 'all') params.set('source', s.source);
-                if (s.category) params.set('category', s.category);
+                if (s.source && s.source !== 'all') params.set('src', s.source);
+                if (s.category) params.set('cat', s.category);
                 const href = `/?${params.toString()}`;
                 return (
                   <li

@@ -24,11 +24,13 @@ import type {
 interface HomePageProps {
   config: SiteConfig | null;
   user: User | null;
+  locationKey: string;
+  isVisible: boolean;
   onNavigate: (path: string) => void;
 }
 
-function readInitialState() {
-  const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+function parseUrlParams(searchStr: string) {
+  const params = new URLSearchParams(searchStr.startsWith('?') ? searchStr : searchStr.includes('?') ? searchStr.slice(searchStr.indexOf('?')) : '');
   const q = params.get('q') || '';
   const cat = params.get('cat') || '';
   const src = params.get('src');
@@ -36,7 +38,7 @@ function readInitialState() {
   const s = params.get('sort');
   const p = Number.parseInt(params.get('page') || '1', 10);
 
-  const parsed = {
+  return {
     q,
     cat,
     src: src === 'web' || src === 'local' ? (src as 'web' | 'local') : ('all' as const),
@@ -44,6 +46,22 @@ function readInitialState() {
     sort: s === 'seeds' ? ('seeds' as const) : ('new' as const),
     page: Number.isFinite(p) && p >= 1 ? p : 1,
   };
+}
+
+function makeFetchKey(
+  q: string,
+  cat: string,
+  src: 'all' | 'web' | 'local',
+  type: 'all' | 'files' | 'torrents',
+  sort: 'new' | 'seeds',
+  page: number,
+  refreshNonce: number
+) {
+  return `${q}|${cat}|${src}|${type}|${sort}|${page}|${refreshNonce}`;
+}
+
+function readInitialState() {
+  const parsed = parseUrlParams(typeof window !== 'undefined' ? window.location.search : '');
 
   const cached = getCachedSearchState();
   const hasMatchingCache =
@@ -58,6 +76,7 @@ function readInitialState() {
 
   return {
     ...parsed,
+    queryInput: hasMatchingCache ? cached!.queryInput : parsed.q,
     localData: hasMatchingCache ? cached!.localData : null,
     webData: hasMatchingCache ? cached!.webData : null,
     scrollY: hasMatchingCache ? cached!.scrollY : 0,
@@ -65,9 +84,9 @@ function readInitialState() {
   };
 }
 
-export function HomePage({ config, user, onNavigate }: HomePageProps) {
+export function HomePage({ config, user, locationKey, isVisible, onNavigate }: HomePageProps) {
   const [initial] = useState(readInitialState);
-  const [queryInput, setQueryInput] = useState(initial.q);
+  const [queryInput, setQueryInput] = useState(initial.queryInput);
   const [submittedQuery, setSubmittedQuery] = useState(initial.q);
   const [category, setCategory] = useState(initial.cat);
   const [source, setSource] = useState<'all' | 'web' | 'local'>(initial.src);
@@ -82,7 +101,22 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
   const [error, setError] = useState('');
   const [magnetStatus, setMagnetStatus] = useState<Record<string, 'loading' | 'copied' | 'error'>>({});
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
-  const skipNextFetchRef = useRef(initial.hasMatchingCache);
+
+  const lastFetchedKeyRef = useRef<string>(
+    initial.hasMatchingCache
+      ? makeFetchKey(initial.q, initial.cat, initial.src, initial.type, initial.sort, initial.page, 0)
+      : ''
+  );
+  const lastInternalUrlRef = useRef<string>(
+    buildSearchUrl({
+      submittedQuery: initial.q,
+      category: initial.cat,
+      source: initial.src,
+      shareType: initial.type,
+      sort: initial.sort,
+      page: initial.page,
+    })
+  );
   const lastSavedSearchRef = useRef('');
 
   useEffect(() => {
@@ -94,6 +128,22 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
   }, [initial]);
 
   useEffect(() => {
+    if (!isVisible) return;
+    if (locationKey !== lastInternalUrlRef.current && locationKey.startsWith('/?')) {
+      const parsed = parseUrlParams(locationKey);
+      lastInternalUrlRef.current = locationKey;
+      setQueryInput(parsed.q);
+      setSubmittedQuery(parsed.q);
+      setCategory(parsed.cat);
+      setSource(parsed.src);
+      setShareType(parsed.type);
+      setSort(parsed.sort);
+      setPage(parsed.page);
+    }
+  }, [isVisible, locationKey]);
+
+  useEffect(() => {
+    if (!isVisible) return;
     const targetUrl = buildSearchUrl({
       submittedQuery,
       category,
@@ -102,12 +152,14 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
       sort,
       page,
     });
+    lastInternalUrlRef.current = targetUrl;
     if (window.location.pathname === '/' && window.location.pathname + window.location.search !== targetUrl) {
-      window.history.replaceState({}, '', targetUrl);
+      window.history.replaceState(window.history.state, '', targetUrl);
     }
-  }, [submittedQuery, category, source, shareType, sort, page]);
+  }, [isVisible, submittedQuery, category, source, shareType, sort, page]);
 
   useEffect(() => {
+    const existingScrollY = getCachedSearchState()?.scrollY ?? 0;
     setCachedSearchState({
       queryInput,
       submittedQuery,
@@ -118,21 +170,12 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
       page,
       localData,
       webData,
-      scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+      scrollY: isVisible && typeof window !== 'undefined' && window.scrollY > 0 ? window.scrollY : existingScrollY,
       timestamp: Date.now(),
     });
-  }, [queryInput, submittedQuery, category, source, shareType, sort, page, localData, webData]);
+  }, [isVisible, queryInput, submittedQuery, category, source, shareType, sort, page, localData, webData]);
 
   useEffect(() => {
-    if (skipNextFetchRef.current && refreshNonce === 0) {
-      skipNextFetchRef.current = false;
-      return;
-    }
-
-    let active = true;
-    setLoading(true);
-    setError('');
-
     if (submittedQuery && user?.provider === 'firebase' && user.uid) {
       const searchKey = `${user.uid}|${submittedQuery}|${source}|${category}`;
       if (lastSavedSearchRef.current !== searchKey) {
@@ -140,6 +183,18 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
         void recordSearchHistoryFirestore(user.uid, submittedQuery, source, category).catch(() => {});
       }
     }
+  }, [submittedQuery, source, category, user?.uid, user?.provider]);
+
+  useEffect(() => {
+    const fetchKey = makeFetchKey(submittedQuery, category, source, shareType, sort, page, refreshNonce);
+    if (lastFetchedKeyRef.current === fetchKey) {
+      return;
+    }
+    lastFetchedKeyRef.current = fetchKey;
+
+    let active = true;
+    setLoading(true);
+    setError('');
 
     const localParams = new URLSearchParams();
     if (submittedQuery) localParams.set('q', submittedQuery);
@@ -199,7 +254,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
     return () => {
       active = false;
     };
-  }, [submittedQuery, category, source, shareType, sort, page, user?.id, user?.uid, refreshNonce]);
+  }, [submittedQuery, category, source, shareType, sort, page, refreshNonce]);
 
   const handleSearch = (e: FormEvent) => {
     e.preventDefault();

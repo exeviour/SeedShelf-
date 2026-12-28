@@ -102,7 +102,7 @@ export function FileDetailPage({ id, privateToken, onNavigate }: FileDetailPageP
   const canDownload = !item.expired && (item.approved || item.canManage);
 
   const handleBack = () => {
-    if (window.history.length > 1) {
+    if (window.history.state && (window.history.state as { inApp?: boolean }).inApp) {
       window.history.back();
     } else {
       onNavigate('/');
