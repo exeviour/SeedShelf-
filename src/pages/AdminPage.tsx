@@ -30,27 +30,58 @@ export function AdminPage({ config, user, onUserUpdate, onConfigRefresh, onNavig
   };
 
   useEffect(() => {
-    if (user?.isAdmin) {
+    if (user?.isAdmin && user.provider !== 'firebase') {
       loadOverview();
     }
-  }, [user?.id, user?.isAdmin]);
+  }, [user?.id, user?.uid, user?.provider, user?.isAdmin]);
 
   if (!user) {
-    const accountsDisabled = config?.accountsAvailable === false;
     return (
       <div className="max-w-lg mx-auto p-6 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl space-y-4">
         <h1 className="text-xl font-bold text-neutral-950 dark:text-white">Moderation</h1>
         <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          {accountsDisabled
-            ? 'Moderation tools apply to locally hosted uploads and require the Node server or a connected database. Web Index browsing does not require moderation.'
-            : 'Sign in to access the moderation console or claim first-run moderator access.'}
+          Sign in to access moderation tools or check your account role.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={() => onNavigate('/login')}
+            className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+          >
+            Sign in
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            className="px-4 py-2 text-sm font-semibold text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700 rounded-lg cursor-pointer"
+          >
+            Browse Web Index
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (user.provider === 'firebase' && config?.accountsAvailable === false) {
+    return (
+      <div className="max-w-lg mx-auto p-6 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl space-y-3">
+        <div className="flex items-center gap-2 text-teal-700 dark:text-teal-400">
+          <Shield className="w-5 h-5" />
+          <h1 className="text-xl font-bold text-neutral-950 dark:text-white">
+            {user.isAdmin ? 'Moderator account active' : 'Standard member account'}
+          </h1>
+        </div>
+        <p className="text-sm text-neutral-600 dark:text-neutral-400">
+          {user.isAdmin
+            ? 'Your Google account has moderator privileges in Firestore rules for published torrents and takedown notices. Local SQLite uploads are only active when running the Node server.'
+            : 'Moderator access on Google Sign-In accounts is restricted to authorized administrators. You can browse Web Index, save items, and publish torrent metadata.'}
         </p>
         <button
           type="button"
-          onClick={() => onNavigate(accountsDisabled ? '/' : '/login')}
+          onClick={() => onNavigate('/')}
           className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
         >
-          {accountsDisabled ? 'Browse Web Index' : 'Sign in'}
+          Browse Web Index
         </button>
       </div>
     );

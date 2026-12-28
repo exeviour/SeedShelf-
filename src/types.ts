@@ -1,8 +1,11 @@
 export interface User {
   id: number;
+  uid?: string;
+  email?: string;
   username: string;
   isAdmin: boolean;
   created: number;
+  provider?: 'local' | 'firebase';
 }
 
 export interface ExpiryChoice {

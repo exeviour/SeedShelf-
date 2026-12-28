@@ -3,6 +3,8 @@ import { Footer } from './components/Footer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TopBar } from './components/TopBar';
 import { apiRequest, setAuthToken } from './lib/api';
+import { subscribeFirebaseAuth } from './lib/firebase';
+import { buildSearchUrl, getCachedSearchState, updateCachedScrollY } from './lib/searchStateCache';
 import { AccountPage, HistoryPage, MinePage } from './pages/AccountPages';
 import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPages';
@@ -103,15 +105,35 @@ export default function App() {
 
   useEffect(() => {
     loadConfig();
+    let localReady = false;
+    let firebaseReady = false;
+    const checkReady = () => {
+      if (localReady && firebaseReady) setAuthReady(true);
+    };
+
     apiRequest<{ user: User | null; token?: string }>('/api/auth/me')
       .then((res) => {
         if (res.user) {
           if (res.token) setAuthToken(res.token);
-          setUser(res.user);
+          setUser({ ...res.user, provider: 'local' });
         }
       })
       .catch(() => {})
-      .finally(() => setAuthReady(true));
+      .finally(() => {
+        localReady = true;
+        checkReady();
+      });
+
+    const unsub = subscribeFirebaseAuth((fbUser) => {
+      setUser((prev) => {
+        if (fbUser) return fbUser;
+        return prev?.provider === 'firebase' ? null : prev;
+      });
+      firebaseReady = true;
+      checkReady();
+    });
+
+    return () => unsub();
   }, [loadConfig]);
 
   useEffect(() => {
@@ -123,10 +145,22 @@ export default function App() {
   }, []);
 
   const navigate = useCallback((nextPath: string) => {
-    if (nextPath !== window.location.pathname + window.location.search) {
-      window.history.pushState({}, '', nextPath);
-      setLocationKey(nextPath);
-      window.scrollTo({ top: 0 });
+    if (window.location.pathname === '/' && !nextPath.startsWith('/?')) {
+      updateCachedScrollY(window.scrollY);
+    }
+    let resolved = nextPath;
+    if (nextPath === '/' && window.location.pathname !== '/') {
+      const cached = getCachedSearchState();
+      if (cached) {
+        resolved = buildSearchUrl(cached);
+      }
+    }
+    if (resolved !== window.location.pathname + window.location.search) {
+      window.history.pushState({}, '', resolved);
+      setLocationKey(resolved);
+      if (resolved.split('?')[0] !== '/') {
+        window.scrollTo({ top: 0 });
+      }
     }
   }, []);
 

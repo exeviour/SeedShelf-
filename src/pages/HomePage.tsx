@@ -1,8 +1,15 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowUp, Check, Download, Magnet, RefreshCw, Search } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowDown, ArrowUp, Bookmark, Check, Download, Magnet, RefreshCw, Search } from 'lucide-react';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { apiRequest, downloadWithAuth } from '../lib/api';
+import { recordSearchHistoryFirestore, saveItemToFirestore } from '../lib/firebase';
 import { copyToClipboard, formatBytes, formatExpiry, timeAgo } from '../lib/format';
+import {
+  buildSearchUrl,
+  clearCachedSearchState,
+  getCachedSearchState,
+  setCachedSearchState,
+} from '../lib/searchStateCache';
 import { getArchiveMagnetDirect, searchArchiveDirect } from '../lib/webFallback';
 import type {
   ItemsResponse,
@@ -20,7 +27,7 @@ interface HomePageProps {
   onNavigate: (path: string) => void;
 }
 
-function readInitialFilters() {
+function readInitialState() {
   const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
   const q = params.get('q') || '';
   const cat = params.get('cat') || '';
@@ -28,7 +35,8 @@ function readInitialFilters() {
   const t = params.get('type');
   const s = params.get('sort');
   const p = Number.parseInt(params.get('page') || '1', 10);
-  return {
+
+  const parsed = {
     q,
     cat,
     src: src === 'web' || src === 'local' ? (src as 'web' | 'local') : ('all' as const),
@@ -36,10 +44,29 @@ function readInitialFilters() {
     sort: s === 'seeds' ? ('seeds' as const) : ('new' as const),
     page: Number.isFinite(p) && p >= 1 ? p : 1,
   };
+
+  const cached = getCachedSearchState();
+  const hasMatchingCache =
+    Boolean(cached) &&
+    cached!.submittedQuery === parsed.q &&
+    cached!.category === parsed.cat &&
+    cached!.source === parsed.src &&
+    cached!.shareType === parsed.type &&
+    cached!.sort === parsed.sort &&
+    cached!.page === parsed.page &&
+    Boolean(cached!.webData || cached!.localData);
+
+  return {
+    ...parsed,
+    localData: hasMatchingCache ? cached!.localData : null,
+    webData: hasMatchingCache ? cached!.webData : null,
+    scrollY: hasMatchingCache ? cached!.scrollY : 0,
+    hasMatchingCache,
+  };
 }
 
 export function HomePage({ config, user, onNavigate }: HomePageProps) {
-  const [initial] = useState(readInitialFilters);
+  const [initial] = useState(readInitialState);
   const [queryInput, setQueryInput] = useState(initial.q);
   const [submittedQuery, setSubmittedQuery] = useState(initial.q);
   const [category, setCategory] = useState(initial.cat);
@@ -49,31 +76,70 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
   const [page, setPage] = useState(initial.page);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
-  const [localData, setLocalData] = useState<ItemsResponse | null>(null);
-  const [webData, setWebData] = useState<WebSearchResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [localData, setLocalData] = useState<ItemsResponse | null>(initial.localData);
+  const [webData, setWebData] = useState<WebSearchResponse | null>(initial.webData);
+  const [loading, setLoading] = useState(!initial.hasMatchingCache);
   const [error, setError] = useState('');
   const [magnetStatus, setMagnetStatus] = useState<Record<string, 'loading' | 'copied' | 'error'>>({});
+  const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const skipNextFetchRef = useRef(initial.hasMatchingCache);
+  const lastSavedSearchRef = useRef('');
 
   useEffect(() => {
-    const nextParams = new URLSearchParams();
-    if (submittedQuery) nextParams.set('q', submittedQuery);
-    if (category) nextParams.set('cat', category);
-    if (source !== 'all') nextParams.set('src', source);
-    if (shareType !== 'all') nextParams.set('type', shareType);
-    if (sort !== 'new') nextParams.set('sort', sort);
-    if (page > 1) nextParams.set('page', String(page));
-    const qs = nextParams.toString();
-    const targetUrl = qs ? `/?${qs}` : '/';
+    if (initial.hasMatchingCache && initial.scrollY > 0) {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: initial.scrollY, behavior: 'auto' });
+      });
+    }
+  }, [initial]);
+
+  useEffect(() => {
+    const targetUrl = buildSearchUrl({
+      submittedQuery,
+      category,
+      source,
+      shareType,
+      sort,
+      page,
+    });
     if (window.location.pathname === '/' && window.location.pathname + window.location.search !== targetUrl) {
       window.history.replaceState({}, '', targetUrl);
     }
   }, [submittedQuery, category, source, shareType, sort, page]);
 
   useEffect(() => {
+    setCachedSearchState({
+      queryInput,
+      submittedQuery,
+      category,
+      source,
+      shareType,
+      sort,
+      page,
+      localData,
+      webData,
+      scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+      timestamp: Date.now(),
+    });
+  }, [queryInput, submittedQuery, category, source, shareType, sort, page, localData, webData]);
+
+  useEffect(() => {
+    if (skipNextFetchRef.current && refreshNonce === 0) {
+      skipNextFetchRef.current = false;
+      return;
+    }
+
     let active = true;
     setLoading(true);
     setError('');
+
+    if (submittedQuery && user?.provider === 'firebase' && user.uid) {
+      const searchKey = `${user.uid}|${submittedQuery}|${source}|${category}`;
+      if (lastSavedSearchRef.current !== searchKey) {
+        lastSavedSearchRef.current = searchKey;
+        void recordSearchHistoryFirestore(user.uid, submittedQuery, source, category).catch(() => {});
+      }
+    }
 
     const localParams = new URLSearchParams();
     if (submittedQuery) localParams.set('q', submittedQuery);
@@ -85,7 +151,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
     const webParams = new URLSearchParams();
     if (submittedQuery) webParams.set('q', submittedQuery);
     if (category) webParams.set('cat', category);
-    webParams.set('sort', sort === 'new' && submittedQuery ? 'downloads' : sort === 'new' ? 'downloads' : 'downloads');
+    webParams.set('sort', 'downloads');
     if (page > 1) webParams.set('page', String(page));
 
     const promises: Promise<void>[] = [];
@@ -133,7 +199,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
     return () => {
       active = false;
     };
-  }, [submittedQuery, category, source, shareType, sort, page, user?.id, refreshNonce]);
+  }, [submittedQuery, category, source, shareType, sort, page, user?.id, user?.uid, refreshNonce]);
 
   const handleSearch = (e: FormEvent) => {
     e.preventDefault();
@@ -375,6 +441,30 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
                     : 'Magnet'}
             </span>
           </button>
+          {user?.provider === 'firebase' && user.uid && (
+            <button
+              type="button"
+              onClick={() => {
+                void saveItemToFirestore(user.uid!, {
+                  kind: 'web',
+                  refId: w.identifier,
+                  title: w.title,
+                  category: w.category,
+                  size: w.size,
+                  torrentUrl: `https://archive.org/download/${encodeURIComponent(w.identifier)}/${encodeURIComponent(w.identifier)}_archive.torrent`,
+                }).then(() => setSavedIds((prev) => ({ ...prev, [w.identifier]: true })));
+              }}
+              title={savedIds[w.identifier] ? 'Saved to your shelf' : 'Save to your shelf'}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 rounded-lg transition-colors cursor-pointer"
+            >
+              {savedIds[w.identifier] ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Bookmark className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">{savedIds[w.identifier] ? 'Saved' : 'Save'}</span>
+            </button>
+          )}
         </div>
       </li>
     );
@@ -631,6 +721,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
                   <button
                     type="button"
                     onClick={() => {
+                      clearCachedSearchState();
                       setQueryInput('');
                       setSubmittedQuery('');
                       setCategory('');
@@ -682,6 +773,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
             <button
               type="button"
               onClick={() => {
+                clearCachedSearchState();
                 setQueryInput('');
                 setSubmittedQuery('');
                 setCategory('');

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Download, Flag, Magnet, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Download, Flag, Magnet, RefreshCw, Trash2 } from 'lucide-react';
 import { apiRequest, downloadWithAuth } from '../lib/api';
 import { copyToClipboard, formatBytes, formatUtcTimestamp, timeAgo } from '../lib/format';
 import type { TorrentDetail } from '../types';
@@ -105,8 +105,26 @@ export function TorrentDetailPage({ id, onNavigate }: TorrentDetailPageProps) {
     );
   }
 
+  const handleBack = () => {
+    if (window.history.length > 1) {
+      window.history.back();
+    } else {
+      onNavigate('/');
+    }
+  };
+
   return (
     <div className="space-y-6">
+      <div>
+        <button
+          type="button"
+          onClick={handleBack}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline underline-offset-4 cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to search results</span>
+        </button>
+      </div>
       {!item.approved && (
         <div className="p-3.5 text-sm text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-xl">
           Pending review. Only you and moderators can view this torrent until approved.

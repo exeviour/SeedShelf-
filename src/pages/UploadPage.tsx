@@ -1,6 +1,7 @@
 import { useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { Upload } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { publishTorrentToFirestore } from '../lib/firebase';
 import { formatBytes } from '../lib/format';
 import type { SiteConfig, User } from '../types';
 
@@ -32,48 +33,214 @@ export function UploadPage({ config, user, onNavigate }: UploadPageProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  // Serverless Firestore magnet/metadata publishing fields
+  const [torrentName, setTorrentName] = useState('');
+  const [magnetOrHash, setMagnetOrHash] = useState('');
+  const [publishedId, setPublishedId] = useState('');
+
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   if (!user) {
-    const accountsDisabled = config?.accountsAvailable === false;
     return (
       <div className="max-w-lg mx-auto p-6 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl space-y-4">
-        <h1 className="text-xl font-bold text-neutral-950 dark:text-white">
-          {accountsDisabled ? 'Local uploads require a server database' : 'Sign in required'}
-        </h1>
+        <h1 className="text-xl font-bold text-neutral-950 dark:text-white">Sign in required</h1>
         <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          {accountsDisabled
-            ? 'Direct file hosting and torrent uploads require the Node server or a connected database. You can still search Web Index and download open-access torrents anytime.'
-            : 'Please sign in or create an account before sharing torrents or direct files.'}
+          Please sign in with Google or a local account before sharing files or torrent metadata.
         </p>
-        <div className="flex gap-3">
-          {accountsDisabled ? (
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={() => onNavigate('/login')}
+            className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+          >
+            Sign in
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            className="px-4 py-2 text-sm font-semibold text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700 rounded-lg cursor-pointer"
+          >
+            Browse Web Index
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const categories = config?.categories || ['Software', 'Other'];
+  const isServerlessFirebase = user.provider === 'firebase' && config?.accountsAvailable === false;
+
+  if (isServerlessFirebase) {
+    const handlePublishMagnet = async (e: FormEvent) => {
+      e.preventDefault();
+      setError('');
+      setPublishedId('');
+      if (!rights) {
+        setError('You must confirm you have the right to share this content.');
+        return;
+      }
+
+      const raw = magnetOrHash.trim();
+      let infohash = '';
+      let magnet = raw;
+      const hashMatch = raw.match(/btih:([a-fA-F0-9]{40,64})/i);
+      if (hashMatch) {
+        infohash = hashMatch[1].toLowerCase();
+      } else if (/^[a-fA-F0-9]{40,64}$/.test(raw)) {
+        infohash = raw.toLowerCase();
+        magnet = `magnet:?xt=urn:btih:${infohash}&dn=${encodeURIComponent(torrentName.trim() || infohash)}`;
+      } else {
+        setError('Enter a valid magnet:?xt=urn:btih:... URI or 40-character SHA-1 info hash.');
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        const docId = await publishTorrentToFirestore({
+          name: torrentName.trim() || 'Shared torrent',
+          infohash,
+          magnet,
+          size: 0,
+          category,
+          description,
+          trackers: [],
+        });
+        setPublishedId(docId);
+        setTorrentName('');
+        setMagnetOrHash('');
+        setDescription('');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to publish torrent metadata.');
+      } finally {
+        setSubmitting(false);
+      }
+    };
+
+    return (
+      <div className="max-w-2xl mx-auto space-y-6">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold tracking-tight text-neutral-950 dark:text-white">
+            Publish torrent metadata
+          </h1>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">
+            Save torrent magnet metadata to Firestore. Binary file hosting requires running the Node server.
+          </p>
+        </div>
+
+        {publishedId && (
+          <div className="p-4 text-sm text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl flex items-center justify-between gap-3">
+            <span>Torrent metadata saved to your SeedShelf database.</span>
             <button
               type="button"
               onClick={() => onNavigate('/')}
-              className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-lg cursor-pointer shrink-0"
             >
-              Browse Web Index
+              Browse Index
             </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => onNavigate('/login')}
-                className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
-              >
-                Sign in
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('/register')}
-                className="px-4 py-2 text-sm font-semibold text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700 rounded-lg cursor-pointer"
-              >
-                Create account
-              </button>
-            </>
-          )}
-        </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="p-3.5 text-sm text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-xl">
+            {error}
+          </div>
+        )}
+
+        <form
+          onSubmit={handlePublishMagnet}
+          className="p-6 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl space-y-5"
+        >
+          <div className="space-y-1.5">
+            <label htmlFor="t-name" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              Title
+            </label>
+            <input
+              id="t-name"
+              type="text"
+              required
+              maxLength={200}
+              value={torrentName}
+              onChange={(e) => setTorrentName(e.target.value)}
+              placeholder="e.g. Ubuntu 24.04.2 LTS Desktop ISO"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#111b18] border border-neutral-200 dark:border-neutral-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="t-magnet" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              Magnet link or 40-char SHA-1 info hash
+            </label>
+            <input
+              id="t-magnet"
+              type="text"
+              required
+              value={magnetOrHash}
+              onChange={(e) => setMagnetOrHash(e.target.value)}
+              placeholder="magnet:?xt=urn:btih:..."
+              className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#111b18] border border-neutral-200 dark:border-neutral-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="t-cat" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              Category
+            </label>
+            <select
+              id="t-cat"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#111b18] border border-neutral-200 dark:border-neutral-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+            >
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="t-desc" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              Description
+            </label>
+            <textarea
+              id="t-desc"
+              rows={3}
+              maxLength={2000}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Release notes, checksum details, license..."
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-[#111b18] border border-neutral-200 dark:border-neutral-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+          </div>
+
+          <label className="flex items-start gap-2.5 text-sm text-neutral-700 dark:text-neutral-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={rights}
+              onChange={(e) => setRights(e.target.checked)}
+              className="mt-1 rounded border-neutral-300 text-teal-700 focus:ring-teal-600"
+            />
+            <span>I confirm I have the right to share this content.</span>
+          </label>
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('/')}
+              className="px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-5 py-2.5 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              {submitting ? 'Saving...' : 'Publish metadata'}
+            </button>
+          </div>
+        </form>
       </div>
     );
   }
@@ -136,7 +303,6 @@ export function UploadPage({ config, user, onNavigate }: UploadPageProps) {
     }
   };
 
-  const categories = config?.categories || ['Software', 'Other'];
   const expiryChoices = config?.expiryChoices || [
     { value: 0, label: 'Never' },
     { value: 1, label: '1 day' },

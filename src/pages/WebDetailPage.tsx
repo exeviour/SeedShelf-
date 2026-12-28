@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Download, ExternalLink, Magnet } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Download, ExternalLink, Magnet } from 'lucide-react';
 import { apiRequest, downloadWithAuth } from '../lib/api';
 import { copyToClipboard, formatBytes } from '../lib/format';
 import { getArchiveDetailDirect } from '../lib/webFallback';
@@ -67,8 +67,26 @@ export function WebDetailPage({ identifier, onNavigate }: WebDetailPageProps) {
     );
   }
 
+  const handleBack = () => {
+    if (window.history.length > 1) {
+      window.history.back();
+    } else {
+      onNavigate('/');
+    }
+  };
+
   return (
     <div className="space-y-6">
+      <div>
+        <button
+          type="button"
+          onClick={handleBack}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline underline-offset-4 cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to search results</span>
+        </button>
+      </div>
       <div className="p-6 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl space-y-5">
         <div className="space-y-2">
           <h1 className="text-2xl font-bold tracking-tight text-neutral-950 dark:text-white break-words">

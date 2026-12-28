@@ -1,0 +1,264 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'zezayiexeviour83@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.role is string && data.role == 'member'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryItem(data, userId) {
+      return data.keys().hasAll(['userId', 'term', 'source', 'category', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'term', 'source', 'category', 'createdAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.term is string && data.term.size() >= 1 && data.term.size() <= 120
+        && data.source is string && data.source in ['all', 'web', 'local']
+        && data.category is string && data.category.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedItem(data, userId) {
+      return data.keys().hasAll(['userId', 'kind', 'refId', 'title', 'category', 'size', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'kind', 'refId', 'title', 'category', 'size', 'magnet', 'torrentUrl', 'createdAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.kind is string && data.kind in ['web', 'torrent']
+        && data.refId is string && data.refId.size() >= 1 && data.refId.size() <= 160
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.size is number && data.size >= 0
+        && (!('magnet' in data) || (data.magnet is string && data.magnet.size() <= 2000))
+        && (!('torrentUrl' in data) || (data.torrentUrl is string && data.torrentUrl.size() <= 1000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTorrent(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'name', 'infohash', 'magnet', 'size',
+          'category', 'description', 'trackers', 'approved', 'reports', 'downloads',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerName', 'name', 'infohash', 'magnet', 'size',
+          'category', 'description', 'trackers', 'approved', 'reports', 'downloads',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.infohash is string && data.infohash.size() >= 40 && data.infohash.size() <= 64
+        && data.infohash.matches('^[a-fA-F0-9]{40,64}$')
+        && data.magnet is string && data.magnet.size() >= 10 && data.magnet.size() <= 2500
+        && data.size is number && data.size >= 0
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.description is string && data.description.size() <= 2000
+        && data.trackers is list && data.trackers.size() <= 20
+        && (data.trackers.size() == 0 || (data.trackers[0] is string && data.trackers[0].size() <= 300))
+        && data.approved is bool
+        && data.reports is number && data.reports >= 0
+        && data.downloads is number && data.downloads >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTakedown(data) {
+      return data.keys().hasAll([
+          'reporterId', 'targetKind', 'targetRef', 'reason', 'details',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterId', 'targetKind', 'targetRef', 'reason', 'details',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.reporterId is string && isValidId(data.reporterId)
+        && data.targetKind is string && data.targetKind in ['torrent', 'web']
+        && data.targetRef is string && data.targetRef.size() >= 1 && data.targetRef.size() <= 200
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 200
+        && data.details is string && data.details.size() <= 2000
+        && data.status is string && data.status in ['open', 'handled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /admins/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow create, update, delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /usersPublic/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPublic(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPublic(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /usersPrivate/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      match /history/{historyId} {
+        allow get: if isValidId(userId) && isValidId(historyId)
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/usersPrivate/$(userId));
+        allow list: if isValidId(userId)
+          && (isOwner(userId) || isAdmin())
+          && resource.data.userId == userId
+          && exists(/databases/$(database)/documents/usersPrivate/$(userId));
+        allow create: if isValidId(userId) && isValidId(historyId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/usersPrivate/$(userId))
+          && isValidHistoryItem(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(historyId)
+          && (isOwner(userId) || isAdmin());
+      }
+
+      match /saved/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId)
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/usersPrivate/$(userId));
+        allow list: if isValidId(userId)
+          && (isOwner(userId) || isAdmin())
+          && resource.data.userId == userId
+          && exists(/databases/$(database)/documents/usersPrivate/$(userId));
+        allow create: if isValidId(userId) && isValidId(itemId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/usersPrivate/$(userId))
+          && isValidSavedItem(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(itemId)
+          && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    match /torrents/{torrentId} {
+      allow get: if isValidId(torrentId)
+        && (existing().approved == true || isOwner(existing().ownerId) || isAdmin());
+      allow list: if resource.data.approved == true
+        || (isVerifiedUser() && resource.data.ownerId == request.auth.uid)
+        || isAdmin();
+      allow create: if isValidId(torrentId)
+        && isVerifiedUser()
+        && exists(/databases/$(database)/documents/usersPrivate/$(request.auth.uid))
+        && isValidTorrent(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().reports == 0
+        && incoming().downloads == 0
+        && (incoming().approved == false || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(torrentId)
+        && isVerifiedUser()
+        && isValidTorrent(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['approved', 'reports', 'category', 'description', 'updatedAt']))
+          || (isOwner(existing().ownerId) && incoming().approved == existing().approved && incoming().reports == existing().reports && incoming().downloads == existing().downloads && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'category', 'updatedAt']))
+          || (incoming().approved == existing().approved && incoming().downloads == existing().downloads + 1 && incoming().diff(existing()).affectedKeys().hasOnly(['downloads', 'updatedAt']))
+          || (incoming().approved == existing().approved && incoming().reports == existing().reports + 1 && incoming().diff(existing()).affectedKeys().hasOnly(['reports', 'updatedAt']))
+        );
+      allow delete: if isValidId(torrentId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    match /takedowns/{reportId} {
+      allow get: if isValidId(reportId) && (isOwner(existing().reporterId) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.reporterId == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && exists(/databases/$(database)/documents/usersPrivate/$(request.auth.uid))
+        && isValidTakedown(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && existing().status != 'handled'
+        && isValidTakedown(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+  }
+}
