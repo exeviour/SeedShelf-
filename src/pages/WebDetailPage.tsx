@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, Download, ExternalLink, Magnet } from 'lucide-react';
 import { apiRequest, downloadWithAuth } from '../lib/api';
 import { copyToClipboard, formatBytes } from '../lib/format';
+import { getArchiveDetailDirect } from '../lib/webFallback';
 import type { WebItemDetail } from '../types';
 
 interface WebDetailPageProps {
@@ -20,6 +21,7 @@ export function WebDetailPage({ identifier, onNavigate }: WebDetailPageProps) {
     setLoading(true);
     setError('');
     apiRequest<WebItemDetail>(`/api/web-search/${encodeURIComponent(identifier)}`)
+      .catch(() => getArchiveDetailDirect(identifier))
       .then((res) => {
         if (active) setItem(res);
       })

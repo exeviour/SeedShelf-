@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Footer } from './components/Footer';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { TopBar } from './components/TopBar';
 import { apiRequest, setAuthToken } from './lib/api';
 import { AccountPage, HistoryPage, MinePage } from './pages/AccountPages';
@@ -43,7 +44,41 @@ export default function App() {
   }, [dark]);
 
   const loadConfig = useCallback(() => {
-    apiRequest<SiteConfig>('/api/config').then(setConfig).catch(() => {});
+    apiRequest<SiteConfig>('/api/config')
+      .then(setConfig)
+      .catch(() => {
+        setConfig((prev) =>
+          prev || {
+            maxDirectFileMb: 100,
+            maxTorrentUploadMb: 5,
+            defaultExpiryDays: 30,
+            requireApproval: true,
+            hideAfterReports: 3,
+            contactEmail: '',
+            legalJurisdiction: '',
+            categories: [
+              'Software',
+              'Linux/OS',
+              'Documents/Books (public domain)',
+              'Audio (CC)',
+              'Video (CC)',
+              'Images',
+              'Games (open source)',
+              'Archives/Datasets',
+              'Other',
+            ],
+            expiryChoices: [
+              { value: 0, label: 'Never' },
+              { value: 1, label: '1 day' },
+              { value: 7, label: '7 days' },
+              { value: 30, label: '30 days' },
+              { value: 90, label: '90 days' },
+            ],
+            hasAdmin: false,
+            envAdminPasscodeSet: false,
+          }
+        );
+      });
   }, []);
 
   useEffect(() => {
@@ -190,6 +225,7 @@ export default function App() {
         )}
       </main>
       <Footer dark={dark} onToggleTheme={() => setDark((d) => !d)} onNavigate={navigate} />
+      <OfflineIndicator />
     </div>
   );
 }

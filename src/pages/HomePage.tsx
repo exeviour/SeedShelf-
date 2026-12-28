@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, Check, Download, Magnet, Search } from 'lucide-react';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { apiRequest, downloadWithAuth } from '../lib/api';
 import { copyToClipboard, formatBytes, formatExpiry, timeAgo } from '../lib/format';
+import { searchArchiveDirect } from '../lib/webFallback';
 import type {
   ItemsResponse,
   SearchItem,
@@ -72,9 +74,14 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
 
     if (source === 'all' || source === 'local') {
       promises.push(
-        apiRequest<ItemsResponse>(`/api/items?${localParams.toString()}`).then((res) => {
-          if (active) setLocalData(res);
-        })
+        apiRequest<ItemsResponse>(`/api/items?${localParams.toString()}`)
+          .then((res) => {
+            if (active) setLocalData(res);
+          })
+          .catch((err) => {
+            if (active && source === 'local') throw err;
+            if (active) setLocalData(null);
+          })
       );
     } else {
       setLocalData(null);
@@ -83,6 +90,7 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
     if (source === 'all' || source === 'web') {
       promises.push(
         apiRequest<WebSearchResponse>(`/api/web-search?${webParams.toString()}`)
+          .catch(() => searchArchiveDirect({ q: submittedQuery, cat: category, page }))
           .then((res) => {
             if (active) setWebData(res);
           })
@@ -316,7 +324,8 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
             onClick={() =>
               void downloadWithAuth(
                 `/api/web-search/${encodeURIComponent(w.identifier)}/torrent`,
-                `${w.identifier}.torrent`
+                `${w.identifier}.torrent`,
+                `https://archive.org/download/${encodeURIComponent(w.identifier)}/${encodeURIComponent(w.identifier)}_archive.torrent`
               )
             }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -368,7 +377,9 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
               Search live open-access web archives and local SeedShelf uploads with <code className="text-xs">.torrent</code>, magnet, and direct downloads.
             </p>
           </div>
-          {localData && (
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <PWAInstallButton compact />
+            {localData && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-600 dark:text-neutral-400 tabular-nums shrink-0">
               <span>
                 <strong className="text-neutral-950 dark:text-white font-semibold">{localData.stats.torrentsCount}</strong> local torrents
@@ -386,7 +397,8 @@ export function HomePage({ config, user, onNavigate }: HomePageProps) {
                 </>
               )}
             </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Search + Controls */}

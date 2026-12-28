@@ -1,4 +1,5 @@
 import { Moon, Sun } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface FooterProps {
   dark: boolean;
@@ -51,15 +52,18 @@ export function Footer({ dark, onToggleTheme, onNavigate }: FooterProps) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700 rounded-lg hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer shrink-0"
-        >
-          {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          <span>{dark ? 'Light mode' : 'Dark mode'}</span>
-        </button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <PWAInstallButton compact />
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700 rounded-lg hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer shrink-0"
+          >
+            {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            <span>{dark ? 'Light mode' : 'Dark mode'}</span>
+          </button>
+        </div>
       </div>
     </footer>
   );
