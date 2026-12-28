@@ -82,10 +82,26 @@ export interface WebSearchItem {
   downloads: number;
   publicdate: string;
   description: string;
+  hasTorrent?: boolean;
+}
+
+export interface AudioTrackItem {
+  kind: 'audio';
+  id: string;
+  title: string;
+  artist: string;
+  genre: string;
+  duration: number;
+  playCount: number;
+  downloadable: boolean;
+  streamUrl: string;
+  downloadUrl: string;
+  sourceUrl: string;
 }
 
 export interface WebSearchResponse {
   items: WebSearchItem[];
+  audioTracks?: AudioTrackItem[];
   total: number;
   page: number;
   pageSize: number;

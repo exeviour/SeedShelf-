@@ -59,30 +59,27 @@ function mapMediatypeToCategory(mt: string): string {
   }
 }
 
-export async function searchArchiveDirect(opts: {
-  q: string;
-  cat: string;
-  page: number;
-}): Promise<WebSearchResponse> {
-  const rows = 20;
-  const page = Math.max(1, opts.page || 1);
-  const terms = opts.q.replace(/[^\w\s.\-+/]/g, ' ').trim().slice(0, 100);
-  const mediaFilter = mapCategoryToMediatype(opts.cat);
+const STOP_WORDS = new Set([
+  'song',
+  'songs',
+  'music',
+  'audio',
+  'mp3',
+  'track',
+  'tracks',
+  'download',
+  'free',
+  'full',
+  'video',
+  'official',
+  'lyrics',
+  'album',
+]);
 
-  const clauses = ['format:"Archive BitTorrent"'];
-  if (mediaFilter) {
-    clauses.push(`mediatype:${mediaFilter}`);
-  } else {
-    clauses.push('mediatype:(software OR texts OR audio OR movies OR data OR image)');
-  }
-  if (terms) {
-    const words = terms.split(/\s+/).filter(Boolean).slice(0, 6);
-    if (words.length > 0) clauses.push(`(${words.join(' AND ')})`);
-  }
-
+async function fetchArchiveDirectQuery(queryStr: string, page: number, rows: number) {
   const url = new URL(`${ARCHIVE_HOST}/advancedsearch.php`);
-  url.searchParams.set('q', clauses.join(' AND '));
-  for (const field of ['identifier', 'title', 'mediatype', 'item_size', 'downloads', 'publicdate', 'description']) {
+  url.searchParams.set('q', queryStr);
+  for (const field of ['identifier', 'title', 'mediatype', 'item_size', 'downloads', 'publicdate', 'description', 'format']) {
     url.searchParams.append('fl[]', field);
   }
   url.searchParams.set('sort[]', 'downloads desc');
@@ -108,6 +105,11 @@ export async function searchArchiveDirect(opts: {
     const mediatype = typeof doc.mediatype === 'string' ? doc.mediatype : 'other';
     const rawDesc = Array.isArray(doc.description) ? doc.description[0] : doc.description;
     const description = typeof rawDesc === 'string' ? rawDesc.replace(/<[^>]+>/g, ' ').trim().slice(0, 400) : '';
+    const formats = Array.isArray(doc.format)
+      ? doc.format.map(String)
+      : typeof doc.format === 'string'
+        ? [doc.format]
+        : [];
 
     items.push({
       kind: 'web',
@@ -119,15 +121,51 @@ export async function searchArchiveDirect(opts: {
       downloads: Number(doc.downloads || 0),
       publicdate: typeof doc.publicdate === 'string' ? doc.publicdate : '',
       description,
+      hasTorrent: formats.includes('Archive BitTorrent'),
     });
   }
 
+  return { items, total };
+}
+
+export async function searchArchiveDirect(opts: {
+  q: string;
+  cat: string;
+  page: number;
+}): Promise<WebSearchResponse> {
+  const rows = 20;
+  const page = Math.max(1, opts.page || 1);
+  const terms = opts.q.replace(/[^\w\s.\-+/]/g, ' ').trim().slice(0, 100);
+  const mediaFilter = mapCategoryToMediatype(opts.cat);
+
+  const baseMedia = mediaFilter
+    ? `mediatype:${mediaFilter}`
+    : 'mediatype:(software OR texts OR audio OR movies OR data OR image)';
+  const words = terms ? terms.split(/\s+/).filter(Boolean).slice(0, 6) : [];
+  const filteredWords = words.filter((w) => w.length >= 2 && !STOP_WORDS.has(w.toLowerCase()));
+  const coreWords = filteredWords.length > 0 ? filteredWords : words;
+  const nonYearCore = coreWords.filter((w) => !/^(19|20)\d{2}$/.test(w));
+
+  const strictClauses = ['format:"Archive BitTorrent"', baseMedia];
+  if (words.length > 0) strictClauses.push(`(${words.join(' AND ')})`);
+
+  let result = await fetchArchiveDirectQuery(strictClauses.join(' AND '), page, rows);
+
+  if (result.items.length === 0 && words.length > 0) {
+    result = await fetchArchiveDirectQuery(`${baseMedia} AND (${coreWords.join(' AND ')})`, page, rows);
+  }
+
+  if (result.items.length === 0 && nonYearCore.length > 1) {
+    result = await fetchArchiveDirectQuery(`${baseMedia} AND (${nonYearCore.join(' OR ')})`, page, rows);
+  }
+
   return {
-    items,
-    total,
+    items: result.items,
+    audioTracks: [],
+    total: result.total,
     page,
     pageSize: rows,
-    hasMore: page * rows < total,
+    hasMore: page * rows < result.total,
   };
 }
 

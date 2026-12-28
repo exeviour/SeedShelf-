@@ -14,6 +14,21 @@ export interface WebSearchResult {
   downloads: number;
   publicdate: string;
   description: string;
+  hasTorrent?: boolean;
+}
+
+export interface AudioTrackResult {
+  kind: 'audio';
+  id: string;
+  title: string;
+  artist: string;
+  genre: string;
+  duration: number;
+  playCount: number;
+  downloadable: boolean;
+  streamUrl: string;
+  downloadUrl: string;
+  sourceUrl: string;
 }
 
 export interface WebFileEntry {
@@ -35,9 +50,26 @@ export interface WebItemDetail extends WebSearchResult {
   torrentDownloadUrl: string;
 }
 
-const searchCache = new Map<string, { expires: number; data: { items: WebSearchResult[]; total: number } }>();
+const searchCache = new Map<string, { expires: number; data: { items: WebSearchResult[]; audioTracks: AudioTrackResult[]; total: number } }>();
 const detailCache = new Map<string, { expires: number; data: WebItemDetail }>();
 const torrentCache = new Map<string, { expires: number; data: Buffer }>();
+
+const STOP_WORDS = new Set([
+  'song',
+  'songs',
+  'music',
+  'audio',
+  'mp3',
+  'track',
+  'tracks',
+  'download',
+  'free',
+  'full',
+  'video',
+  'official',
+  'lyrics',
+  'album',
+]);
 
 function mapCategoryToMediatype(cat: string): string | null {
   switch (cat) {
@@ -80,15 +112,147 @@ function mapMediatypeToCategory(mt: string): string {
 }
 
 function sanitizeQueryTerms(raw: string): string {
-  const cleaned = raw
+  return raw
     .replace(/[^\w\s.\-+/]/g, ' ')
     .trim()
     .slice(0, 100);
-  return cleaned;
+}
+
+function extractCoreWords(words: string[]): string[] {
+  const filtered = words.filter((w) => w.length >= 2 && !STOP_WORDS.has(w.toLowerCase()));
+  return filtered.length > 0 ? filtered : words;
 }
 
 export function isValidIdentifier(id: string): boolean {
   return IDENTIFIER_RE.test(id);
+}
+
+async function runArchiveQuery(
+  queryStr: string,
+  sort: 'downloads' | 'date',
+  page: number,
+  rows: number,
+  signal: AbortSignal
+): Promise<{ items: WebSearchResult[]; total: number }> {
+  const url = new URL(`${ARCHIVE_HOST}/advancedsearch.php`);
+  url.searchParams.set('q', queryStr);
+  for (const field of ['identifier', 'title', 'mediatype', 'item_size', 'downloads', 'publicdate', 'description', 'format']) {
+    url.searchParams.append('fl[]', field);
+  }
+  url.searchParams.set('sort[]', sort === 'date' ? 'publicdate desc' : 'downloads desc');
+  url.searchParams.set('rows', String(rows));
+  url.searchParams.set('page', String(page));
+  url.searchParams.set('output', 'json');
+
+  const res = await fetch(url.toString(), {
+    signal,
+    headers: { 'User-Agent': 'SeedShelf/2.0' },
+  });
+  if (!res.ok) {
+    throw new Error(`Public archive search returned ${res.status}`);
+  }
+  const json = (await res.json()) as {
+    response?: {
+      numFound?: number;
+      docs?: Array<Record<string, unknown>>;
+    };
+  };
+
+  const docs = json.response?.docs || [];
+  const total = Number(json.response?.numFound || 0);
+  const items: WebSearchResult[] = [];
+
+  for (const doc of docs) {
+    const identifier = typeof doc.identifier === 'string' ? doc.identifier : '';
+    if (!isValidIdentifier(identifier)) continue;
+    const rawTitle = Array.isArray(doc.title) ? doc.title[0] : doc.title;
+    const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : identifier;
+    const mediatype = typeof doc.mediatype === 'string' ? doc.mediatype : 'other';
+    const rawDesc = Array.isArray(doc.description) ? doc.description[0] : doc.description;
+    const description = typeof rawDesc === 'string' ? rawDesc.replace(/<[^>]+>/g, ' ').trim().slice(0, 400) : '';
+    const formats = Array.isArray(doc.format)
+      ? doc.format.map(String)
+      : typeof doc.format === 'string'
+        ? [doc.format]
+        : [];
+    const hasTorrent = formats.includes('Archive BitTorrent');
+
+    items.push({
+      kind: 'web',
+      identifier,
+      title,
+      category: mapMediatypeToCategory(mediatype),
+      mediatype,
+      size: Number(doc.item_size || 0),
+      downloads: Number(doc.downloads || 0),
+      publicdate: typeof doc.publicdate === 'string' ? doc.publicdate : '',
+      description,
+      hasTorrent,
+    });
+  }
+
+  return { items, total };
+}
+
+async function fetchAudiusQuery(queryText: string, signal: AbortSignal): Promise<AudioTrackResult[]> {
+  const clean = queryText.trim();
+  if (!clean) return [];
+  const url = new URL('https://api.audius.co/v1/tracks/search');
+  url.searchParams.set('query', clean);
+  url.searchParams.set('app_name', 'SeedShelf');
+  const res = await fetch(url.toString(), {
+    signal,
+    headers: { 'User-Agent': 'SeedShelf/2.0' },
+  });
+  if (!res.ok) return [];
+  const json = (await res.json()) as { data?: Array<Record<string, unknown>> };
+  const tracks = Array.isArray(json.data) ? json.data : [];
+  return tracks
+    .filter((t) => typeof t.id === 'string' && /^[A-Za-z0-9_-]{2,40}$/.test(t.id))
+    .slice(0, 12)
+    .map((t) => {
+      const id = String(t.id);
+      const userObj = (t.user && typeof t.user === 'object' ? t.user : {}) as Record<string, unknown>;
+      const artist = typeof userObj.name === 'string' && userObj.name.trim() ? userObj.name.trim() : 'Independent artist';
+      const title = typeof t.title === 'string' && t.title.trim() ? t.title.trim() : 'Untitled track';
+      const permalink = typeof t.permalink === 'string' ? t.permalink : '';
+      const downloadable = Boolean(t.is_downloadable);
+      return {
+        kind: 'audio' as const,
+        id,
+        title,
+        artist,
+        genre: typeof t.genre === 'string' && t.genre.trim() ? t.genre.trim() : 'Music',
+        duration: Math.max(0, Number(t.duration || 0)),
+        playCount: Math.max(0, Number(t.play_count || 0)),
+        downloadable,
+        streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=SeedShelf`,
+        downloadUrl: downloadable
+          ? `https://api.audius.co/v1/tracks/${encodeURIComponent(id)}/download?app_name=SeedShelf`
+          : `https://api.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=SeedShelf`,
+        sourceUrl: permalink ? `https://audius.co${permalink}` : `https://audius.co/tracks/${encodeURIComponent(id)}`,
+      };
+    });
+}
+
+async function searchAudiusTracks(q: string, cat: string, page: number, signal: AbortSignal): Promise<AudioTrackResult[]> {
+  if (!q || page !== 1) return [];
+  if (cat && cat !== 'Audio (CC)') return [];
+
+  try {
+    const words = q.split(/\s+/).filter(Boolean);
+    const core = extractCoreWords(words).filter((w) => !/^(19|20)\d{2}$/.test(w));
+    const coreQuery = core.join(' ').trim();
+
+    let results = await fetchAudiusQuery(coreQuery || q, signal);
+    if (results.length === 0 && core.length > 1) {
+      const sortedByLen = [...core].sort((a, b) => b.length - a.length);
+      results = await fetchAudiusQuery(sortedByLen[0], signal);
+    }
+    return results;
+  } catch {
+    return [];
+  }
 }
 
 export async function searchWebArchive(opts: {
@@ -97,7 +261,7 @@ export async function searchWebArchive(opts: {
   sort: 'downloads' | 'date';
   page: number;
   rows?: number;
-}): Promise<{ items: WebSearchResult[]; total: number }> {
+}): Promise<{ items: WebSearchResult[]; audioTracks: AudioTrackResult[]; total: number }> {
   const rows = Math.min(25, Math.max(5, opts.rows || 20));
   const page = Math.max(1, opts.page || 1);
   const terms = sanitizeQueryTerms(opts.q);
@@ -109,74 +273,52 @@ export async function searchWebArchive(opts: {
     return cached.data;
   }
 
-  const clauses: string[] = ['format:"Archive BitTorrent"'];
-  if (mediaFilter) {
-    clauses.push(`mediatype:${mediaFilter}`);
-  } else {
-    clauses.push('mediatype:(software OR texts OR audio OR movies OR data OR image)');
-  }
-
-  if (terms) {
-    const words = terms.split(/\s+/).filter(Boolean).slice(0, 6);
-    if (words.length > 0) {
-      clauses.push(`(${words.join(' AND ')})`);
-    }
-  }
-
-  const url = new URL(`${ARCHIVE_HOST}/advancedsearch.php`);
-  url.searchParams.set('q', clauses.join(' AND '));
-  for (const field of ['identifier', 'title', 'mediatype', 'item_size', 'downloads', 'publicdate', 'description']) {
-    url.searchParams.append('fl[]', field);
-  }
-  url.searchParams.set('sort[]', opts.sort === 'date' ? 'publicdate desc' : 'downloads desc');
-  url.searchParams.set('rows', String(rows));
-  url.searchParams.set('page', String(page));
-  url.searchParams.set('output', 'json');
+  const baseMedia = mediaFilter
+    ? `mediatype:${mediaFilter}`
+    : 'mediatype:(software OR texts OR audio OR movies OR data OR image)';
+  const words = terms ? terms.split(/\s+/).filter(Boolean).slice(0, 6) : [];
+  const coreWords = extractCoreWords(words);
+  const nonYearCore = coreWords.filter((w) => !/^(19|20)\d{2}$/.test(w));
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9000);
+  const timeout = setTimeout(() => controller.abort(), 11000);
   try {
-    const res = await fetch(url.toString(), {
-      signal: controller.signal,
-      headers: { 'User-Agent': 'SeedShelf/2.0' },
-    });
-    if (!res.ok) {
-      throw new Error(`Public archive search returned ${res.status}`);
-    }
-    const json = (await res.json()) as {
-      response?: {
-        numFound?: number;
-        docs?: Array<Record<string, unknown>>;
-      };
+    const archivePromise = (async () => {
+      const strictClauses = ['format:"Archive BitTorrent"', baseMedia];
+      if (words.length > 0) strictClauses.push(`(${words.join(' AND ')})`);
+      let result = await runArchiveQuery(strictClauses.join(' AND '), opts.sort, page, rows, controller.signal);
+
+      if (result.items.length === 0 && words.length > 0) {
+        const relaxedWords = coreWords.length > 0 ? coreWords : words;
+        result = await runArchiveQuery(
+          `${baseMedia} AND (${relaxedWords.join(' AND ')})`,
+          opts.sort,
+          page,
+          rows,
+          controller.signal
+        );
+      }
+
+      if (result.items.length === 0 && nonYearCore.length > 1) {
+        result = await runArchiveQuery(
+          `${baseMedia} AND (${nonYearCore.join(' OR ')})`,
+          opts.sort,
+          page,
+          rows,
+          controller.signal
+        );
+      }
+      return result;
+    })();
+
+    const audioPromise = searchAudiusTracks(terms, opts.cat, page, controller.signal);
+    const [archiveRes, audioTracks] = await Promise.all([archivePromise, audioPromise]);
+
+    const data = {
+      items: archiveRes.items,
+      audioTracks,
+      total: archiveRes.total,
     };
-
-    const docs = json.response?.docs || [];
-    const total = Number(json.response?.numFound || 0);
-    const items: WebSearchResult[] = [];
-
-    for (const doc of docs) {
-      const identifier = typeof doc.identifier === 'string' ? doc.identifier : '';
-      if (!isValidIdentifier(identifier)) continue;
-      const rawTitle = Array.isArray(doc.title) ? doc.title[0] : doc.title;
-      const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : identifier;
-      const mediatype = typeof doc.mediatype === 'string' ? doc.mediatype : 'other';
-      const rawDesc = Array.isArray(doc.description) ? doc.description[0] : doc.description;
-      const description = typeof rawDesc === 'string' ? rawDesc.replace(/<[^>]+>/g, ' ').trim().slice(0, 400) : '';
-
-      items.push({
-        kind: 'web',
-        identifier,
-        title,
-        category: mapMediatypeToCategory(mediatype),
-        mediatype,
-        size: Number(doc.item_size || 0),
-        downloads: Number(doc.downloads || 0),
-        publicdate: typeof doc.publicdate === 'string' ? doc.publicdate : '',
-        description,
-      });
-    }
-
-    const data = { items, total };
     searchCache.set(cacheKey, { expires: Date.now() + 5 * 60 * 1000, data });
     return data;
   } finally {

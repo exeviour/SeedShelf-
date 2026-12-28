@@ -547,6 +547,7 @@ app.get('/api/web-search', async (req: AuthedRequest, res: Response) => {
     const result = await searchWebArchive({ q, cat, sort, page, rows: 20 });
     res.json({
       items: result.items,
+      audioTracks: result.audioTracks,
       total: result.total,
       page,
       pageSize: 20,

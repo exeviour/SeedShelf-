@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowUp, Bookmark, Check, Download, Magnet, RefreshCw, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bookmark, Check, Download, FileAudio, Magnet, Music, Pause, Play, RefreshCw, Search } from 'lucide-react';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { apiRequest, downloadWithAuth } from '../lib/api';
 import { recordSearchHistoryFirestore, saveItemToFirestore } from '../lib/firebase';
@@ -12,6 +12,7 @@ import {
 } from '../lib/searchStateCache';
 import { getArchiveMagnetDirect, searchArchiveDirect } from '../lib/webFallback';
 import type {
+  AudioTrackItem,
   ItemsResponse,
   SearchItem,
   SiteConfig,
@@ -101,6 +102,7 @@ export function HomePage({ config, user, locationKey, isVisible, onNavigate }: H
   const [error, setError] = useState('');
   const [magnetStatus, setMagnetStatus] = useState<Record<string, 'loading' | 'copied' | 'error'>>({});
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
 
   const lastFetchedKeyRef = useRef<string>(
     initial.hasMatchingCache
@@ -460,42 +462,56 @@ export function HomePage({ config, user, locationKey, isVisible, onNavigate }: H
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              void downloadWithAuth(
-                `/api/web-search/${encodeURIComponent(w.identifier)}/torrent`,
-                `${w.identifier}.torrent`,
-                `https://archive.org/download/${encodeURIComponent(w.identifier)}/${encodeURIComponent(w.identifier)}_archive.torrent`
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>.torrent</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleWebMagnet(w.identifier)}
-            disabled={status === 'loading'}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-300 border border-teal-700/30 dark:border-teal-500/40 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-          >
-            {status === 'copied' ? (
-              <Check className="w-3.5 h-3.5 text-emerald-600" />
-            ) : (
-              <Magnet className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {status === 'loading'
-                ? 'Loading...'
-                : status === 'copied'
-                  ? 'Copied'
-                  : status === 'error'
-                    ? 'Unavailable'
-                    : 'Magnet'}
-            </span>
-          </button>
+        <div className="flex items-center justify-end gap-2 shrink-0 flex-wrap">
+          {w.hasTorrent !== false && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadWithAuth(
+                    `/api/web-search/${encodeURIComponent(w.identifier)}/torrent`,
+                    `${w.identifier}.torrent`,
+                    `https://archive.org/download/${encodeURIComponent(w.identifier)}/${encodeURIComponent(w.identifier)}_archive.torrent`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>.torrent</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleWebMagnet(w.identifier)}
+                disabled={status === 'loading'}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-300 border border-teal-700/30 dark:border-teal-500/40 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {status === 'copied' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Magnet className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {status === 'loading'
+                    ? 'Loading...'
+                    : status === 'copied'
+                      ? 'Copied'
+                      : status === 'error'
+                        ? 'Unavailable'
+                        : 'Magnet'}
+                </span>
+              </button>
+            </>
+          )}
+          {(w.hasTorrent === false || w.category === 'Audio (CC)') && (
+            <button
+              type="button"
+              onClick={() => onNavigate(`/web/${encodeURIComponent(w.identifier)}`)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileAudio className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+              <span>{w.category === 'Audio (CC)' ? 'Listen / MP3' : 'Files'}</span>
+            </button>
+          )}
           {user?.provider === 'firebase' && user.uid && (
             <button
               type="button"
@@ -525,9 +541,77 @@ export function HomePage({ config, user, locationKey, isVisible, onNavigate }: H
     );
   };
 
+  const formatDuration = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const rem = Math.floor(sec % 60);
+    return `${mins}:${rem.toString().padStart(2, '0')}`;
+  };
+
+  const renderAudioTrackRow = (track: AudioTrackItem) => {
+    const isPlaying = playingTrackId === track.id;
+    return (
+      <li
+        key={`aud-${track.id}`}
+        className="px-4 py-3.5 bg-white dark:bg-[#141f1b] border border-neutral-200 dark:border-neutral-800 rounded-xl space-y-2.5 hover:border-teal-600/50 dark:hover:border-teal-500/50 transition-colors"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-1.5 font-semibold text-neutral-950 dark:text-white truncate">
+              <Music className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              <span className="truncate">{track.title}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+              <span className="font-medium text-neutral-700 dark:text-neutral-300">{track.artist}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>{track.genre}</span>
+              {track.duration > 0 && (
+                <>
+                  <span aria-hidden="true">&middot;</span>
+                  <span className="tabular-nums">{formatDuration(track.duration)}</span>
+                </>
+              )}
+              <span aria-hidden="true">&middot;</span>
+              <span className="tabular-nums">{track.playCount.toLocaleString()} plays</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPlayingTrackId(isPlaying ? null : track.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-300 border border-teal-700/30 dark:border-teal-500/40 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <span>{isPlaying ? 'Hide player' : 'Listen'}</span>
+            </button>
+            <a
+              href={track.downloadUrl}
+              download={`${track.artist} - ${track.title}.mp3`}
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{track.downloadable ? 'Download MP3' : 'Save Audio'}</span>
+            </a>
+          </div>
+        </div>
+
+        {isPlaying && (
+          <audio
+            controls
+            autoPlay
+            src={track.streamUrl}
+            className="w-full h-9"
+          />
+        )}
+      </li>
+    );
+  };
+
   const localItems = localData?.items || [];
   const webItems = webData?.items || [];
-  const hasAnyResults = localItems.length > 0 || webItems.length > 0;
+  const audioTracks = webData?.audioTracks || [];
+  const hasAnyResults = localItems.length > 0 || webItems.length > 0 || audioTracks.length > 0;
   const hasMore = Boolean(localData?.hasMore || webData?.hasMore);
 
   return (
@@ -763,6 +847,18 @@ export function HomePage({ config, user, locationKey, isVisible, onNavigate }: H
             </section>
           )}
 
+          {/* Open Audio & Music Tracks */}
+          {audioTracks.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-4">
+                <h2 className="text-base font-semibold text-neutral-950 dark:text-white">
+                  Open Music & Audio Tracks ({audioTracks.length})
+                </h2>
+              </div>
+              <ul className="space-y-2.5">{audioTracks.map(renderAudioTrackRow)}</ul>
+            </section>
+          )}
+
           {/* Live Web Index Results */}
           {webItems.length > 0 && (
             <section className="space-y-3">
@@ -822,7 +918,7 @@ export function HomePage({ config, user, locationKey, isVisible, onNavigate }: H
       ) : (
         <div className="p-10 text-center bg-white dark:bg-[#141f1b] border border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl space-y-3">
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            Nothing matched your filters. Try a broader search term or switch between Web Index and Local Shelf.
+            Nothing matched your filters. SeedShelf searches open-access web archives, independent music tracks, and local shares—try searching fewer keywords (e.g. artist or title only) or switching categories.
           </p>
           <div className="flex items-center justify-center gap-3">
             <button

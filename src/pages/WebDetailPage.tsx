@@ -110,20 +110,22 @@ export function WebDetailPage({ identifier, onNavigate }: WebDetailPageProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() =>
-              void downloadWithAuth(
-                item.torrentDownloadUrl,
-                `${item.identifier}.torrent`,
-                `https://archive.org/download/${encodeURIComponent(item.identifier)}/${encodeURIComponent(item.identifier)}_archive.torrent`
-              )
-            }
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg transition-colors cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            <span>Download .torrent</span>
-          </button>
+          {item.infohash && (
+            <button
+              type="button"
+              onClick={() =>
+                void downloadWithAuth(
+                  item.torrentDownloadUrl,
+                  `${item.identifier}.torrent`,
+                  `https://archive.org/download/${encodeURIComponent(item.identifier)}/${encodeURIComponent(item.identifier)}_archive.torrent`
+                )
+              }
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 rounded-lg transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download .torrent</span>
+            </button>
+          )}
 
           {item.magnet && (
             <>
@@ -206,29 +208,36 @@ export function WebDetailPage({ identifier, onNavigate }: WebDetailPageProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-                {item.directFiles.map((f) => (
-                  <tr key={f.name} className="hover:bg-neutral-50/70 dark:hover:bg-neutral-900/30">
-                    <td className="px-4 py-2 font-mono text-xs text-neutral-800 dark:text-neutral-200 break-all">
-                      {f.name}
-                    </td>
-                    <td className="px-4 py-2 text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                      {f.format}
-                    </td>
-                    <td className="px-4 py-2 text-right font-mono text-xs tabular-nums text-neutral-600 dark:text-neutral-400 whitespace-nowrap">
-                      {f.size > 0 ? formatBytes(f.size) : '—'}
-                    </td>
-                    <td className="px-4 py-2 text-right whitespace-nowrap">
-                      <a
-                        href={f.downloadUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-                      >
-                        Download
-                      </a>
-                    </td>
-                  </tr>
-                ))}
+                {item.directFiles.map((f) => {
+                  const isAudio = /\.(mp3|ogg|flac|m4a|wav|opus|aac)$/i.test(f.name);
+                  return (
+                    <tr key={f.name} className="hover:bg-neutral-50/70 dark:hover:bg-neutral-900/30">
+                      <td className="px-4 py-2 font-mono text-xs text-neutral-800 dark:text-neutral-200 break-all space-y-1.5">
+                        <div>{f.name}</div>
+                        {isAudio && (
+                          <audio controls preload="none" src={f.downloadUrl} className="w-full max-w-sm h-8" />
+                        )}
+                      </td>
+                      <td className="px-4 py-2 text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+                        {f.format}
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono text-xs tabular-nums text-neutral-600 dark:text-neutral-400 whitespace-nowrap">
+                        {f.size > 0 ? formatBytes(f.size) : '—'}
+                      </td>
+                      <td className="px-4 py-2 text-right whitespace-nowrap">
+                        <a
+                          href={f.downloadUrl}
+                          download
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                        >
+                          Download
+                        </a>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
